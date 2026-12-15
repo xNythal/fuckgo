@@ -22,6 +22,8 @@ for failed commands and executes them through shell integration.
 
 %build
 cd ..
+pwd
+find . -maxdepth 4 -type f
 go build -trimpath -ldflags="-s -w" -o fuckgo .
 
 %install
