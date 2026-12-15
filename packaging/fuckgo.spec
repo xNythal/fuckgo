@@ -11,6 +11,8 @@ Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  golang
 BuildRequires:  rpmautospec
 
+%global debug_package %{nil}
+
 %description
 A local command correction utility that finds likely corrections
 for failed commands and executes them through shell integration.
@@ -28,3 +30,6 @@ install -Dpm0755 fuckgo %{buildroot}%{_bindir}/fuckgo
 %{_bindir}/fuckgo
 %license LICENSE
 %doc README.md
+
+%changelog
+%autochangelog
