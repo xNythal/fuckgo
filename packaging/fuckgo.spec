@@ -19,9 +19,9 @@ for failed commands and executes them through shell integration.
 
 %prep
 {{{ git_dir_setup_macro }}}
-cd ..
 
 %build
+cd ..
 go build -trimpath -ldflags="-s -w" -o fuckgo .
 
 %install
