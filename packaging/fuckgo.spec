@@ -6,7 +6,7 @@ Summary:        Local command correction utility
 
 License:        MIT
 URL:            https://github.com/xNythal/fuckgo
-Source0:        %{name}-%{version}.tar.gz
+Source0:        {{{ git_dir_pack }}}
 
 BuildRequires:  golang
 BuildRequires:  rpmautospec
@@ -18,7 +18,7 @@ A local command correction utility that finds likely corrections
 for failed commands and executes them through shell integration.
 
 %prep
-%autosetup
+{{{ git_dir_setup_macro }}}
 
 %build
 go build -trimpath -ldflags="-s -w" -o fuckgo .
