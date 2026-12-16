@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 )
@@ -19,10 +17,7 @@ import (
 type Request struct {
 	Command string `json:"command"`
 	Stderr  string `json:"stderr"`
-	Status  int    `json:"status"`
-	Shell   string `json:"shell"`
 	CWD     string `json:"cwd"`
-	OS      string `json:"os"`
 }
 
 var destructive = regexp.MustCompile(`(?i)(^|[;&|]\s*)(rm\s+(-[a-z]*r[a-z]*|--recursive)|mkfs\b|dd\s+|shred\b|:\(\)\s*\{|shutdown\b|reboot\b|>(>|\s|/)|git\s+reset\s+--hard|git\s+clean\s+-[a-z]*f|drop\s+(database|table)|truncate\s+table)`)
@@ -36,28 +31,22 @@ const reset = "\033[0m"
 
 func main() {
 	command := flag.String("command", "", "the command that failed")
-	status := flag.Int("status", 1, "exit status of the failed command")
-	shell := flag.String("shell", "", "calling shell")
-	shellInit := flag.String("shell-init", "", "print shell integration")
+	shellInit := flag.String("integration", "", "print shell integration")
 	stderr := flag.String("stderr", "", "stderr from the failed command")
-	jsonIn := flag.Bool("json", false, "read a correction request from stdin")
 	flag.Parse()
 	if *shellInit != "" {
-		if *shellInit != "zsh" {
-			fatal(fmt.Errorf("unsupported shell: %s", *shellInit))
-		}
 		fmt.Print(zshIntegration)
 		return
 	}
 
-	req := Request{Command: *command, Stderr: *stderr, Status: *status, Shell: *shell, CWD: must(os.Getwd()), OS: runtime.GOOS}
-	if *jsonIn {
-		if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
-			fatal(err)
-		}
+	cwd, err := os.Getwd()
+	if err != nil {
+		fatal(err)
 	}
+	req := Request{Command: *command, Stderr: *stderr, CWD: cwd}
+
 	if strings.TrimSpace(req.Command) == "" {
-		fatal(errors.New("no failed command supplied; use the shell integration or --command"))
+		fatal(errors.New("No fucked up command supplied; make sure you install the shell integration"))
 	}
 
 	fix, err := suggest(req)
@@ -66,38 +55,25 @@ func main() {
 	}
 	fix = strings.TrimSpace(fix)
 	if fix == "" {
-		if req.Shell != "" {
-			fmt.Fprintf(os.Stderr, "%sI don't give a fuck.%s\n", red, reset)
-		} else {
-			fmt.Printf("%sI don't give a fuck.%s\n", red, reset)
-		}
+		fmt.Fprintf(os.Stderr, "%sI don't give a fuck.%s\n", red, reset)
 		return
 	}
 
-	if req.Shell != "" {
-		// Shell adapters capture stdout so they can execute the suggestion in
-		// the current shell. Show it on the terminal first, before any prompt.
-		fmt.Fprintf(os.Stderr, "suggestion: %s\n", fix)
-	} else {
-		fmt.Printf("suggestion: %s\n", fix)
-	}
+	fmt.Fprintf(os.Stderr, "suggestion: %s\n", fix)
+
 	if sudo.MatchString(fix) || destructive.MatchString(fix) {
 		if sudo.MatchString(fix) {
-			fmt.Fprintln(os.Stderr, "fuckgo: this command requires elevated permissions")
+			fmt.Fprintln(os.Stderr, "Fuckgo: this command requires elevated permissions")
 		} else {
-			fmt.Fprintln(os.Stderr, "fuckgo: this command may be destructive")
+			fmt.Fprintln(os.Stderr, "Fuckgo: this command may be destructive")
 		}
 		if !confirm("Run it? [y/N] ") {
 			fmt.Fprintf(os.Stderr, "%sFuck this command anyways.%s\n", red, reset)
 			return
 		}
 	}
-	// Shell adapters execute the accepted suggestion in the interactive shell
-	// so aliases, functions, builtins, and directory changes are preserved.
-	if req.Shell != "" {
-		fmt.Printf("suggestion: %s\n", fix)
-		return
-	}
+	fmt.Printf("Suggestion: %s\n", fix)
+
 	cmd := exec.Command("sh", "-c", fix)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -131,13 +107,10 @@ func localSuggestion(r Request) string {
 			best = strings.Join(parts, " ")
 		}
 	}
-	// Apply one correction per invocation. If the command or one of its paths
-	// changed, let the next `fuck` handle a separate sudo requirement.
 	if bestScore > 0 {
 		return best
 	}
-	// Package-manager mutations normally require elevation.
-	if (needsElevation(parts) || permissionFailure(r.Stderr, r.Status) || systemPathFailure(parts, r.Status)) && !sudo.MatchString(r.Command) {
+	if permissionFailure(r.Stderr) && !sudo.MatchString(r.Command) {
 		return "sudo " + strings.Join(parts, " ")
 	}
 	if bestScore == 0 {
@@ -146,45 +119,10 @@ func localSuggestion(r Request) string {
 	return best
 }
 
-func systemPathFailure(parts []string, status int) bool {
-	if status == 0 {
-		return false
-	}
-	for _, part := range parts[1:] {
-		path := strings.Trim(part, "'\"")
-		if strings.HasPrefix(path, "/etc/") || strings.HasPrefix(path, "/usr/") || strings.HasPrefix(path, "/var/") || strings.HasPrefix(path, "/opt/") {
-			return true
-		}
-	}
-	return false
-}
-
-func permissionFailure(stderr string, status int) bool {
-	if status == 126 || status == 13 {
-		return true
-	}
+func permissionFailure(stderr string) bool {
 	s := strings.ToLower(stderr)
 	for _, phrase := range []string{"requires superuser", "superuser privileges", "permission denied", "operation not permitted", "must be root", "need to be root", "not permitted"} {
 		if strings.Contains(s, phrase) {
-			return true
-		}
-	}
-	return false
-}
-
-func needsElevation(parts []string) bool {
-	if len(parts) < 2 {
-		return false
-	}
-	// Do not maintain a catalogue of privileged programs. Instead, use the
-	// operation's intent: an installed executable that failed while performing
-	// a system-changing verb is a strong elevation candidate.
-	if _, err := exec.LookPath(parts[0]); err != nil {
-		return false
-	}
-	mutations := map[string]bool{"install": true, "remove": true, "erase": true, "update": true, "upgrade": true, "dist-upgrade": true, "autoremove": true, "clean": true, "makecache": true}
-	for _, part := range parts[1:] {
-		if mutations[strings.TrimLeft(part, "-")] {
 			return true
 		}
 	}
@@ -197,9 +135,6 @@ type candidate struct {
 }
 
 func nearestExecutable(word string) (string, int) {
-	// Never fuzzy-replace a command that already resolves exactly. This is
-	// especially important for short names such as cat, where unrelated
-	// executables can otherwise win on edit-distance ties.
 	if _, err := exec.LookPath(word); err == nil {
 		return word, 0
 	}
@@ -259,8 +194,6 @@ func rank(input string, values []string) (string, int) {
 			continue
 		}
 		score := (maxLen-d)*1000/maxLen + 100/len(value)
-		// Prefer a neighboring-letter swap over replacing a letter with a
-		// different one when both corrections have the same edit distance.
 		if adjacentSwap(input, value) {
 			score += 50
 		}
@@ -287,8 +220,6 @@ func adjacentSwap(a, b string) bool {
 }
 
 func distance(a, b string) int {
-	// Optimal string alignment distance counts an adjacent transposition,
-	// such as "ehco" -> "echo", as one edit.
 	d := make([][]int, len(a)+1)
 	for i := range d {
 		d[i] = make([]int, len(b)+1)
@@ -327,10 +258,10 @@ func confirm(prompt string) bool {
 	answer := strings.ToLower(strings.TrimSpace(line))
 	return answer == "y"
 }
-func must(v string, _ error) string { return v }
-func fatal(err error)               { fmt.Fprintln(os.Stderr, "fuckgo:", err); os.Exit(2) }
+func fatal(err error) { fmt.Fprintln(os.Stderr, "Fuckgo:", err); os.Exit(2) }
 func exitCode(err error) int {
-	if e, ok := err.(*exec.ExitError); ok {
+	var e *exec.ExitError
+	if errors.As(err, &e) && e.ExitCode() >= 0 {
 		return e.ExitCode()
 	}
 	return 1

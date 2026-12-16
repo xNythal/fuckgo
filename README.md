@@ -34,7 +34,7 @@ Make sure Go's install directory (usually `$(go env GOPATH)/bin`) is in your `PA
 Add the initialization to `~/.zshrc`:
 
 ```sh
-echo 'eval "$(fuckgo --shell-init zsh)"' >> ~/.zshrc
+echo 'eval "$(fuckgo integration)"' >> ~/.zshrc
 ```
 
 Then reload zsh:

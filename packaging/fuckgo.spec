@@ -1,6 +1,6 @@
 
 Name:           fuckgo
-Version:        26.1
+Version:        26.1.1
 Release:        %autorelease
 Summary:        Local command correction utility
 
